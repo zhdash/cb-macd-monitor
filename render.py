@@ -55,7 +55,7 @@ h1 span{{color:var(--tx3);font-weight:400;font-size:13px;margin-left:8px}}
 .bar{{
   display:flex;align-items:center;gap:10px;flex-wrap:wrap;
   background:var(--panel);border:1px solid var(--line);border-radius:10px;
-  padding:9px 12px;margin-bottom:14px;
+  padding:9px 12px;
 }}
 .bar .lbl{{font-size:11px;color:var(--tx3);letter-spacing:.5px;text-transform:uppercase}}
 .seg{{display:flex;background:#f0f2f5;border-radius:7px;padding:2px;gap:2px}}
@@ -65,6 +65,10 @@ h1 span{{color:var(--tx3);font-weight:400;font-size:13px;margin-left:8px}}
 }}
 .seg button:hover{{color:var(--tx)}}
 .seg button.on{{background:#fff;color:var(--tx);font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.1)}}
+.sel{{
+  border:1px solid var(--line);background:#fff;color:var(--tx2);font:inherit;font-size:12px;
+  padding:4px 8px;border-radius:6px;cursor:pointer;
+}}
 .grow{{flex:1}}
 .legend{{display:flex;gap:14px;font-size:11px;color:var(--tx3);align-items:center}}
 .legend i{{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:middle}}
@@ -171,27 +175,6 @@ td.l{{text-align:left}}
   </div>
 </header>
 
-<div class="bar">
-  <span class="lbl">自选口径</span>
-  <div class="seg" id="seg-rule">
-    <button data-rule="hist" class="on">MACD 柱 &lt; 0</button>
-    <button data-rule="dif">DIF &lt; 0</button>
-    <button data-rule="both">柱与 DIF 双负</button>
-  </div>
-  <span class="lbl" style="margin-left:8px">排序</span>
-  <div class="seg" id="seg-sort">
-    <button data-sort="amount" class="on">成交额</button>
-    <button data-sort="chg">涨幅</button>
-    <button data-sort="hist">柱值</button>
-    <button data-sort="streak">负柱连续</button>
-  </div>
-  <div class="grow"></div>
-  <div class="legend">
-    <span><i style="background:var(--up)"></i>涨 / 正柱</span>
-    <span><i style="background:var(--down)"></i>跌 / 负柱</span>
-  </div>
-</div>
-
 <div class="stack">
   <div class="row2">
   <div class="card">
@@ -233,6 +216,36 @@ td.l{{text-align:left}}
   </div>
 </div>
   </div>
+  <div class="bar">
+    <span class="lbl">自选口径</span>
+    <div class="seg" id="seg-rule">
+      <button data-rule="hist" class="on">MACD 柱 &lt; 0</button>
+      <button data-rule="dif">DIF &lt; 0</button>
+      <button data-rule="both">柱与 DIF 双负</button>
+    </div>
+    <span class="lbl" style="margin-left:8px">排序</span>
+    <div class="seg" id="seg-sort">
+      <button data-sort="amount" class="on">成交额</button>
+      <button data-sort="chg">涨幅</button>
+      <button data-sort="hist">柱值</button>
+      <button data-sort="streak">负柱连续</button>
+    </div>
+    <div class="grow"></div>
+    <span class="lbl">刷新</span>
+    <select id="sel-refresh" class="sel">
+      <option value="0">关闭</option>
+      <option value="3000" selected>3 秒</option>
+      <option value="10000">10 秒</option>
+      <option value="30000">30 秒</option>
+      <option value="60000">60 秒</option>
+    </select>
+    <span id="refresh-state" style="font-size:11px;color:var(--tx3);min-width:96px">—</span>
+    <div class="legend">
+      <span><i style="background:var(--up)"></i>涨 / 正柱</span>
+      <span><i style="background:var(--down)"></i>跌 / 负柱</span>
+    </div>
+  </div>
+
   <div class="card">
     <div class="card-h">
       <h2>当日成交额前 20</h2>
@@ -641,6 +654,64 @@ if (vresetBtn) vresetBtn.onclick = () => {{
   const r = T.find(x => x.symbol === VIEW.sym);
   if (r) drawDetail(r);
 }};
+
+/* ---------- 定时刷新：读取同目录 data/latest.json ---------- */
+let RT = null;
+let RF = 0;
+
+function setRState(txt, ok) {{
+  const el = document.getElementById('refresh-state');
+  if (!el) return;
+  el.textContent = txt;
+  el.style.color = ok ? 'var(--down)' : 'var(--tx3)';
+}}
+
+function applyData(d) {{
+  if (!d || !Array.isArray(d.top) || !d.top.length) return false;
+  const keep = selected;
+  T = d.top;
+  if (d.stats) DATA.stats = d.stats;
+  const de = document.getElementById('s-date');
+  if (de && d.trade_date) de.textContent = d.trade_date;
+  const ge = document.getElementById('s-gen');
+  if (ge && d.generated_at) ge.textContent = d.generated_at;
+  selected = null;
+  renderTable();
+  renderWatch();
+  if (keep && T.some(x => x.symbol === keep)) select(keep, false);
+  return true;
+}}
+
+function pullLatest() {{
+  fetch('data/latest.json?t=' + Date.now(), {{ cache: 'no-store' }})
+    .then(res => {{ if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); }})
+    .then(d => {{
+      if (!applyData(d)) throw new Error('empty');
+      RF = 0;
+      const t = new Date();
+      const p = n => String(n).padStart(2, '0');
+      setRState('已更新 ' + p(t.getHours()) + ':' + p(t.getMinutes()) + ':' + p(t.getSeconds()), true);
+    }})
+    .catch(() => {{
+      RF++;
+      setRState('无数据源 · 用 serve.py 启动', false);
+      // 连续失败就停掉轮询，避免对静态托管每 3 秒空发请求
+      if (RF >= 3 && RT) {{ clearInterval(RT); RT = null; }}
+    }});
+}}
+
+function setRefresh(ms) {{
+  if (RT) {{ clearInterval(RT); RT = null; }}
+  if (!ms) {{ setRState('已关闭', false); return; }}
+  RT = setInterval(pullLatest, ms);
+  pullLatest();
+}}
+
+const selR = document.getElementById('sel-refresh');
+if (selR) {{
+  selR.onchange = () => setRefresh(Number(selR.value) || 0);
+  setRefresh(Number(selR.value) || 0);
+}}
 </script>
 </body>
 </html>
