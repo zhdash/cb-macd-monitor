@@ -140,7 +140,7 @@ def macd_series(closes, fast=MACD_FAST, slow=MACD_SLOW, sig=MACD_SIGNAL):
 
 
 # ---------- 主流程 ----------
-def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 120, min_bars: int = 40):
+def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min_bars: int = 40):
     names = load_names(name_src)
 
     files = sorted(csv_dir.glob("*.csv"))
@@ -230,8 +230,8 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 120, min
             "bars": len(cl),
             "day_bars": len(day_idx),
             "last_time": times[-1],
-            # 迷你图数据（最近 tail_n 根）
-            "spark_time": times[-tail_n:],
+            # 迷你图数据（最近 tail_n 根）。时间压成 "MMDD HHMM" 以控制体积
+            "spark_time": [t[5:10].replace("-", "") + " " + t[11:16] for t in times[-tail_n:]],
             "spark_o": [round(x, 3) for x in op[-tail_n:]],
             "spark_h": [round(x, 3) for x in hi[-tail_n:]],
             "spark_l": [round(x, 3) for x in lo[-tail_n:]],

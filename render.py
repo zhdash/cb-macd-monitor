@@ -144,6 +144,11 @@ td.l{{text-align:left}}
 .dhead .kv i{{font-style:normal;font-size:10px;color:var(--tx3);letter-spacing:.3px}}
 .chartwrap{{padding:10px 8px 6px;position:relative}}
 .chartwrap svg{{display:block;width:100%}}
+.chartwrap svg#svg-p{{cursor:grab}}
+.chartwrap svg#svg-p:active{{cursor:grabbing}}
+.vrange{{padding:0 16px 10px;font-size:11px;color:var(--tx3);display:flex;gap:16px;align-items:center;flex-wrap:wrap}}
+.vrange b{{color:var(--tx2);font-family:var(--mono);font-weight:500}}
+.vrange .rst{{cursor:pointer;color:var(--accent);border-bottom:1px dashed currentColor}}
 .tip{{
   position:absolute;pointer-events:none;background:rgba(26,29,36,.94);color:#fff;
   font-size:11px;font-family:var(--mono);padding:6px 9px;border-radius:6px;line-height:1.65;
@@ -188,31 +193,6 @@ td.l{{text-align:left}}
 </div>
 
 <div class="stack">
-  <div class="card">
-    <div class="card-h">
-      <h2>当日成交额前 20</h2>
-      <span class="tag">D1 池</span>
-      <span class="note">点行查看 5 分钟 MACD 明细</span>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th class="l" style="width:30px">#</th>
-          <th class="l">转债</th>
-          <th data-k="amount">成交额<span class="arrow">▼</span></th>
-          <th data-k="chg" class="l">涨幅</th>
-          <th data-k="close">收盘价</th>
-          <th data-k="dif">DIF</th>
-          <th data-k="dea">DEA</th>
-          <th data-k="hist">MACD 柱</th>
-          <th class="l" style="width:96px">柱走势</th>
-          <th class="l" style="width:82px">状态</th>
-        </tr>
-      </thead>
-      <tbody id="tb"></tbody>
-    </table>
-  </div>
-
   <div class="row2">
   <div class="card">
     <div class="card-h">
@@ -241,11 +221,41 @@ td.l{{text-align:left}}
     <svg id="svg-m"></svg>
     <div class="tip" id="tip"></div>
   </div>
+  <div class="vrange">
+    <span>视窗 <b id="vrange">—</b></span>
+    <span>共 <b id="vtotal">—</b> 根</span>
+    <span style="color:var(--tx3)">按住拖动平移 · 滚轮缩放 · 双击复位</span>
+    <span class="rst" id="vreset">回到最近 2 天</span>
+  </div>
   <div class="foot">
     数据源：通达信本地 5 分钟数据（cb_5m），不使用任何网络行情接口。MACD 参数 12/26/9，柱 =（DIF − DEA）× 2，与通达信显示一致。<br>
     单根负柱/正柱仅为技术状态提示，不构成买卖建议。
   </div>
 </div>
+  </div>
+  <div class="card">
+    <div class="card-h">
+      <h2>当日成交额前 20</h2>
+      <span class="tag">D1 池</span>
+      <span class="note">点行查看 5 分钟 MACD 明细</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th class="l" style="width:30px">#</th>
+          <th class="l">转债</th>
+          <th data-k="amount">成交额<span class="arrow">▼</span></th>
+          <th data-k="chg" class="l">涨幅</th>
+          <th data-k="close">收盘价</th>
+          <th data-k="dif">DIF</th>
+          <th data-k="dea">DEA</th>
+          <th data-k="hist">MACD 柱</th>
+          <th class="l" style="width:96px">柱走势</th>
+          <th class="l" style="width:82px">状态</th>
+        </tr>
+      </thead>
+      <tbody id="tb"></tbody>
+    </table>
   </div>
 </div>
 </div>
@@ -264,6 +274,8 @@ let rule = 'hist';
 let sortKey = 'amount';
 let sortDesc = true;
 let selected = null;
+const VIEW = {{ sym: null, start: 0, count: 96, total: 0 }};
+let DRAG = null;
 
 const $ = s => document.querySelector(s);
 const fmt = (v,n=3) => (v===null||v===undefined) ? '—' : Number(v).toFixed(n);
@@ -359,9 +371,24 @@ function drawDetail(r) {{
   const W = Math.max(cw.clientWidth - 16, 320);
   const HP = 172, HM = 132, GAP = 20, PADL = 52, PADR = 12, PADT = 10;
 
+  // ---------- 视窗切片（默认最近 2 天 = 96 根）----------
+  const total = (r.spark_close || []).length;
+  if (VIEW.sym !== r.symbol) {{
+    VIEW.sym = r.symbol;
+    VIEW.count = 96;
+    VIEW.start = Math.max(0, total - VIEW.count);
+  }}
+  VIEW.total = total;
+  VIEW.count = Math.max(24, Math.min(VIEW.count, total || 24));
+  VIEW.start = Math.max(0, Math.min(VIEW.start, Math.max(0, total - VIEW.count)));
+  const s0 = VIEW.start, s1 = Math.min(total, s0 + VIEW.count);
+
   // ---------- 5 分钟 K 线 ----------
-  const op = r.spark_o || [], hi = r.spark_h || [], lo = r.spark_l || [];
-  const cl = r.spark_close, tp = r.spark_time;
+  const op = (r.spark_o || []).slice(s0, s1);
+  const hi = (r.spark_h || []).slice(s0, s1);
+  const lo = (r.spark_l || []).slice(s0, s1);
+  const cl = (r.spark_close || []).slice(s0, s1);
+  const tp = (r.spark_time || []).slice(s0, s1);
   const n = cl.length;
   const pw = W - PADL - PADR;
   const pmin = Math.min(...lo, ...cl), pmax = Math.max(...hi, ...cl);
@@ -406,7 +433,9 @@ function drawDetail(r) {{
   sP.innerHTML = g;
 
   // ---------- MACD 图 ----------
-  const dif = r.spark_dif, dea = r.spark_dea, hist = r.spark_hist;
+  const dif = (r.spark_dif || []).slice(s0, s1);
+  const dea = (r.spark_dea || []).slice(s0, s1);
+  const hist = (r.spark_hist || []).slice(s0, s1);
   const sM = $('#svg-m');
   sM.setAttribute('viewBox', `0 0 ${{W}} ${{HM}}`);
   sM.setAttribute('height', HM);
@@ -500,6 +529,40 @@ function drawDetail(r) {{
     cp.style.display = 'none'; cm.style.display = 'none'; tip.classList.remove('on');
   }}
   [hitP, hitM].forEach(h=>{{ h.onmousemove = move; h.onmouseleave = leave; }});
+
+  // 拖动平移
+  hitP.onmousedown = (ev) => {{
+    DRAG = {{ x0: ev.clientX, start: VIEW.start, pw: pw, n: total, W: W }};
+    ev.preventDefault();
+    document.body.style.cursor = 'grabbing';
+  }};
+  // 滚轮缩放（以鼠标位置为锚点）
+  hitP.onwheel = (ev) => {{
+    ev.preventDefault();
+    if (total <= 24) return;
+    const old = VIEW.count;
+    const next = Math.max(24, Math.min(total, Math.round(old * (ev.deltaY > 0 ? 1.25 : 0.8))));
+    if (next === old) return;
+    const rr = sP.getBoundingClientRect();
+    const sc = W / rr.width;
+    const mxv = (ev.clientX - rr.left) * sc;
+    const ratio = Math.max(0, Math.min(1, (mxv - PADL) / pw));
+    const anchor = VIEW.start + ratio * old;
+    VIEW.count = next;
+    VIEW.start = Math.max(0, Math.min(Math.max(0, total - next), Math.round(anchor - ratio * next)));
+    drawDetail(r);
+  }};
+  // 双击复位到最近 2 天
+  hitP.ondblclick = () => {{
+    VIEW.count = 96;
+    VIEW.start = Math.max(0, total - 96);
+    drawDetail(r);
+  }};
+
+  const vr = document.getElementById('vrange');
+  const vt = document.getElementById('vtotal');
+  if (vr) vr.textContent = (tp[0] || '') + ' → ' + (tp[n-1] || '');
+  if (vt) vt.textContent = String(total);
 }}
 
 function select(sym, doScroll) {{
@@ -550,6 +613,34 @@ window.addEventListener('resize', ()=>{{
 renderTable();
 renderWatch();
 if (T.length) select(T[0].symbol, false);
+
+/* ---------- 图表拖动 / 缩放 ---------- */
+window.addEventListener('mousemove', (ev) => {{
+  if (!DRAG) return;
+  const sP = document.getElementById('svg-p');
+  if (!sP) return;
+  const rect = sP.getBoundingClientRect();
+  const scale = DRAG.W / rect.width;
+  const dx = (ev.clientX - DRAG.x0) * scale;
+  const perBar = DRAG.pw / Math.max(VIEW.count - 1, 1);
+  let ns = DRAG.start - Math.round(dx / perBar);
+  ns = Math.max(0, Math.min(Math.max(0, DRAG.n - VIEW.count), ns));
+  if (ns !== VIEW.start) {{
+    VIEW.start = ns;
+    const r = T.find(x => x.symbol === VIEW.sym);
+    if (r) drawDetail(r);
+  }}
+}});
+window.addEventListener('mouseup', () => {{
+  if (DRAG) {{ DRAG = null; document.body.style.cursor = ''; }}
+}});
+const vresetBtn = document.getElementById('vreset');
+if (vresetBtn) vresetBtn.onclick = () => {{
+  VIEW.count = 96;
+  VIEW.start = Math.max(0, VIEW.total - 96);
+  const r = T.find(x => x.symbol === VIEW.sym);
+  if (r) drawDetail(r);
+}};
 </script>
 </body>
 </html>
