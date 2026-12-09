@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import http.server
+import json
 import socketserver
 import subprocess
 import sys
@@ -29,6 +30,33 @@ from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def csv_dir() -> Path | None:
+    """从 config.json 读数据目录，用于判断 CSV 有没有更新"""
+    cfg = HERE / "config.json"
+    if not cfg.exists():
+        return None
+    try:
+        d = json.loads(cfg.read_text(encoding="utf-8"))
+        p = d.get("csv_dir")
+        return Path(p) if p else None
+    except Exception:
+        return None
+
+
+def newest_mtime(d: Path | None) -> float:
+    if not d or not d.exists():
+        return 0.0
+    mx = 0.0
+    for f in d.glob("*.csv"):
+        try:
+            m = f.stat().st_mtime
+            if m > mx:
+                mx = m
+        except OSError:
+            pass
+    return mx
 
 
 def regen() -> bool:
@@ -46,10 +74,15 @@ def regen() -> bool:
         return False
 
 
-def loop(interval: int) -> None:
+def loop(interval: int, cdir: Path | None) -> None:
+    last = newest_mtime(cdir)
     while True:
         time.sleep(interval)
-        regen()
+        cur = newest_mtime(cdir)
+        # 数据没更新就不重算，收盘后几乎零开销
+        if cur != last:
+            last = cur
+            regen()
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -73,8 +106,13 @@ def main() -> None:
     if not a.no_regen:
         print("[1/2] 首次生成数据…", flush=True)
         regen()
-        threading.Thread(target=loop, args=(a.interval,), daemon=True).start()
-        print(f"      后台重算已启动，每 {a.interval} 秒一次", flush=True)
+        cdir = csv_dir()
+        if cdir:
+            print(f"      数据目录 {cdir}", flush=True)
+            print(f"      CSV 有更新才重算，每 {a.interval} 秒检查一次", flush=True)
+        else:
+            print(f"      未配置数据目录，每 {a.interval} 秒强制重算", flush=True)
+        threading.Thread(target=loop, args=(a.interval, cdir), daemon=True).start()
     else:
         print("[1/2] 跳过重算（--no-regen）", flush=True)
 
