@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+可转债 MACD 监控 —— 数据引擎
+数据源：本地通达信同步的 5 分钟 CSV（不使用任何网络行情源）
+产出：data/latest.json + index.html（本地/线上共用）
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import sys
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+# ---------- 默认配置 ----------
+# 数据目录通过以下优先级解析（不在代码里硬编码任何绝对路径）：
+#   1) 命令行 --csv-dir / --name-src
+#   2) 环境变量 CB_5M_DIR / CB_NAME_SRC
+#   3) 同目录 config.json 里的 csv_dir / name_src
+#   4) 同目录 data_raw/ （把 CSV 放这里即可）
+HERE = Path(__file__).resolve().parent
+
+
+def _load_cfg() -> dict:
+    cfg_path = HERE / "config.json"
+    if cfg_path.exists():
+        try:
+            return json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+_CFG = _load_cfg()
+
+DEFAULT_CSV_DIR = Path(
+    os.environ.get("CB_5M_DIR") or _CFG.get("csv_dir") or (HERE / "data_raw")
+)
+DEFAULT_NAME_SRC = Path(
+    os.environ.get("CB_NAME_SRC") or _CFG.get("name_src") or (HERE / "data" / "names.json")
+)
+
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9
+TZ_CN = timezone(timedelta(hours=8))
+
+
+# ---------- 数据读取 ----------
+def load_names(src: Path) -> dict:
+    """返回 {code(6位): name}"""
+    names = {}
+    if not src.exists():
+        return names
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+    except Exception:
+        return names
+    if isinstance(data, dict):
+        items = data.values()
+    else:
+        items = data
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        code = str(it.get("SECURITY_CODE") or it.get("code") or "").strip()
+        name = it.get("SECURITY_NAME_ABBR") or it.get("name") or ""
+        if code and name:
+            names[code] = name
+    return names
+
+
+def read_csv(fp: Path):
+    """读 5m CSV -> (times[], opens[], highs[], lows[], closes[], amounts[])"""
+    t, o, h, l, c, a = [], [], [], [], [], []
+    with fp.open("r", encoding="utf-8-sig", newline="") as f:
+        r = csv.reader(f)
+        header = next(r, None)
+        if not header:
+            return t, o, h, l, c, a
+        for row in r:
+            if len(row) < 6:
+                continue
+            try:
+                t.append(row[0].strip())
+                o.append(float(row[1]))
+                h.append(float(row[2]))
+                l.append(float(row[3]))
+                c.append(float(row[4]))
+                a.append(float(row[5]))
+            except (ValueError, IndexError):
+                continue
+    return t, o, h, l, c, a
+
+
+# ---------- 指标 ----------
+def ema_series(vals, n):
+    """标准 EMA，首值用第一根价格初始化（与通达信一致）"""
+    if not vals:
+        return []
+    k = 2.0 / (n + 1.0)
+    out = [vals[0]]
+    prev = vals[0]
+    for v in vals[1:]:
+        prev = v * k + prev * (1 - k)
+        out.append(prev)
+    return out
+
+
+def macd_series(closes, fast=MACD_FAST, slow=MACD_SLOW, sig=MACD_SIGNAL):
+    """返回 (dif[], dea[], hist[])，hist = (dif-dea)*2，与通达信 MACD 柱一致"""
+    if not closes:
+        return [], [], []
+    ef = ema_series(closes, fast)
+    es = ema_series(closes, slow)
+    dif = [f - s for f, s in zip(ef, es)]
+    dea = ema_series(dif, sig)
+    hist = [(d - e) * 2.0 for d, e in zip(dif, dea)]
+    return dif, dea, hist
+
+
+# ---------- 主流程 ----------
+def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 120, min_bars: int = 40):
+    names = load_names(name_src)
+
+    files = sorted(csv_dir.glob("*.csv"))
+    if not files:
+        raise SystemExit(f"[ERR] 未找到 CSV：{csv_dir}")
+
+    # 第一步：确定最新交易日（全库取最大日期）
+    latest_date = ""
+    for fp in files:
+        try:
+            with fp.open("r", encoding="utf-8-sig", newline="") as f:
+                last = None
+                for line in f:
+                    if line.strip():
+                        last = line
+                if last:
+                    d = last.split(",", 1)[0][:10]
+                    if d > latest_date:
+                        latest_date = d
+        except Exception:
+            continue
+
+    if not latest_date:
+        raise SystemExit("[ERR] 无法识别最新交易日")
+
+    rows = []
+    for fp in files:
+        code6 = fp.stem[2:] if fp.stem[:2] in ("sh", "sz") else fp.stem
+        times, op, hi, lo, cl, amt = read_csv(fp)
+        if len(cl) < min_bars:
+            continue
+
+        # 当天区间
+        day_idx = [i for i, t in enumerate(times) if t[:10] == latest_date]
+        if not day_idx:
+            continue
+        i0, i1 = day_idx[0], day_idx[-1]
+
+        day_amt = sum(amt[i0:i1 + 1])
+        if day_amt <= 0:
+            continue
+        close = cl[i1]
+        prev_close = cl[i0 - 1] if i0 > 0 else None
+        chg = (close / prev_close - 1.0) * 100.0 if prev_close else None
+
+        dif, dea, hist = macd_series(cl)
+        dif_n, dea_n, h_n = dif[-1], dea[-1], hist[-1]
+        h_prev = hist[-2] if len(hist) >= 2 else None
+        dif_prev = dif[-2] if len(dif) >= 2 else None
+
+        # 状态判定
+        is_neg = h_n < 0
+        if h_prev is not None and h_prev >= 0 and h_n < 0:
+            phase = "刚刚转负"      # 死叉翻绿
+        elif h_prev is not None and h_prev < 0 <= h_n:
+            phase = "刚刚转正"      # 金叉翻红
+        elif is_neg:
+            phase = "持续为负"
+        else:
+            phase = "持续为正"
+
+        # 连续负柱根数
+        neg_streak = 0
+        for hv in reversed(hist):
+            if hv < 0:
+                neg_streak += 1
+            else:
+                break
+
+        rows.append({
+            "symbol": fp.stem,                       # sh110072 / sz123237
+            "code": code6,
+            "name": names.get(code6, ""),
+            "amount": round(day_amt, 2),
+            "close": round(close, 3),
+            "chg": None if chg is None else round(chg, 2),
+            "dif": round(dif_n, 4),
+            "dea": round(dea_n, 4),
+            "hist": round(h_n, 4),
+            "hist_prev": None if h_prev is None else round(h_prev, 4),
+            "phase": phase,
+            "hist_neg": bool(is_neg),
+            "dif_neg": bool(dif_n < 0),
+            "both_neg": bool(is_neg and dif_n < 0),
+            "neg_streak": neg_streak,
+            "dif_rising": None if dif_prev is None else bool(dif_n > dif_prev),
+            "bars": len(cl),
+            "day_bars": len(day_idx),
+            "last_time": times[-1],
+            # 迷你图数据（最近 tail_n 根）
+            "spark_time": times[-tail_n:],
+            "spark_hist": [round(x, 4) for x in hist[-tail_n:]],
+            "spark_dif": [round(x, 4) for x in dif[-tail_n:]],
+            "spark_dea": [round(x, 4) for x in dea[-tail_n:]],
+            "spark_close": [round(x, 3) for x in cl[-tail_n:]],
+        })
+
+    rows.sort(key=lambda r: r["amount"], reverse=True)
+    top = rows[:top_n]
+
+    # 自选框：成交额前 top_n 里 MACD 柱为负的
+    watch = [r for r in top if r["hist_neg"]]
+    # 排前面：刚转负 > 转正 pending > 持续为负
+    order = {"刚刚转负": 0, "持续为负": 1}
+    watch.sort(key=lambda r: (order.get(r["phase"], 9), -r["amount"]))
+
+    now = datetime.now(TZ_CN)
+    return {
+        "trade_date": latest_date,
+        "generated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "generated_ts": int(now.timestamp()),
+        "source": "通达信本地 5 分钟数据（cb_5m）",
+        "params": {
+            "fast": MACD_FAST, "slow": MACD_SLOW, "signal": MACD_SIGNAL,
+            "top_n": top_n, "rule": "MACD柱(DIF-DEA)×2 < 0",
+        },
+        "stats": {
+            "universe": len(rows),
+            "top_n": len(top),
+            "watch_count": len(watch),
+            "neg_in_top": len(watch),
+        },
+        "top": top,
+        "watch": watch,
+        "all_neg_codes": [r["symbol"] for r in sorted(rows, key=lambda x: -x["amount"]) if r["hist_neg"]],
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--csv-dir", default=str(DEFAULT_CSV_DIR))
+    ap.add_argument("--name-src", default=str(DEFAULT_NAME_SRC))
+    ap.add_argument("--top", type=int, default=20)
+    ap.add_argument("--out", default=str(HERE / "data" / "latest.json"))
+    ap.add_argument("--html", default=str(HERE / "index.html"))
+    args = ap.parse_args()
+
+    data = build(Path(args.csv_dir), Path(args.name_src), top_n=args.top)
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    print(f"[OK] {data['trade_date']} | 全库 {data['stats']['universe']} 只 | "
+          f"成交额前{args.top} | 其中 MACD 柱为负 {data['stats']['watch_count']} 只")
+    print(f"[OK] 数据 -> {out}")
+
+    if args.html:
+        from render import render_html
+        html = render_html(data)
+        Path(args.html).write_text(html, encoding="utf-8")
+        print(f"[OK] 页面 -> {args.html}")
+
+
+if __name__ == "__main__":
+    main()

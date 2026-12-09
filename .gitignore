@@ -1,0 +1,13 @@
+# ---- 本地私有配置（含本机路径，绝不入库）----
+config.json
+
+# ---- 原始行情数据 ----
+data_raw/
+*.csv
+
+# ---- 临时文件 ----
+*.png
+_shot*.png
+__pycache__/
+*.pyc
+.DS_Store
