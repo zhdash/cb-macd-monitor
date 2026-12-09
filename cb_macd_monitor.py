@@ -46,6 +46,14 @@ DEFAULT_NAME_SRC = Path(
 MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9
 TZ_CN = timezone(timedelta(hours=8))
 
+# 成交额单位换算系数。
+# 通达信 5 分钟导出的「成交额」按「手」计价（手数 × 价格），1 手 = 10 张，
+# 因此需 ×10 才是真实成交金额（元）。
+# 交叉验证（2026-12-09，数据源：东财日线）：
+#   福新转债 210,640,315.7 × 10 = 2,106,403,157 vs 实际 2,106,405,256（差 0.0001%）
+#   茂莱转债 419,845,303.8 × 10 = 4,198,453,038 vs 实际 4,195,936,251（差 0.06%）
+AMOUNT_UNIT = 10
+
 
 # ---------- 数据读取 ----------
 def load_names(src: Path) -> dict:
@@ -171,7 +179,7 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 120, min
             continue
         i0, i1 = day_idx[0], day_idx[-1]
 
-        day_amt = sum(amt[i0:i1 + 1])
+        day_amt = sum(amt[i0:i1 + 1]) * AMOUNT_UNIT
         if day_amt <= 0:
             continue
         close = cl[i1]
