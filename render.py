@@ -289,6 +289,8 @@ let sortDesc = true;
 let selected = null;
 const VIEW = {{ sym: null, start: 0, count: 96, total: 0 }};
 let DRAG = null;
+let LOCK = null;
+let DRAGGED = false;
 
 const $ = s => document.querySelector(s);
 const fmt = (v,n=3) => (v===null||v===undefined) ? '—' : Number(v).toFixed(n);
@@ -395,6 +397,7 @@ function drawDetail(r) {{
   VIEW.count = Math.max(24, Math.min(VIEW.count, total || 24));
   VIEW.start = Math.max(0, Math.min(VIEW.start, Math.max(0, total - VIEW.count)));
   const s0 = VIEW.start, s1 = Math.min(total, s0 + VIEW.count);
+  if (LOCK !== null && (LOCK < s0 || LOCK >= s1)) LOCK = null;
 
   // ---------- 5 分钟 K 线 ----------
   const op = (r.spark_o || []).slice(s0, s1);
@@ -402,6 +405,8 @@ function drawDetail(r) {{
   const lo = (r.spark_l || []).slice(s0, s1);
   const cl = (r.spark_close || []).slice(s0, s1);
   const tp = (r.spark_time || []).slice(s0, s1);
+  const amtv = (r.spark_amt || []).slice(s0, s1);
+  const prevC = s0 > 0 ? (r.spark_close[s0-1] || null) : null;
   const n = cl.length;
   const pw = W - PADL - PADR;
   const pmin = Math.min(...lo, ...cl), pmax = Math.max(...hi, ...cl);
@@ -504,14 +509,8 @@ function drawDetail(r) {{
   const cp = sP.querySelector('#cross-p');
   const cm = sM.querySelector('#cross-m');
 
-  function move(ev) {{
-    const rect = (ev.currentTarget.ownerSVGElement || ev.currentTarget).getBoundingClientRect();
-    const scale = W / rect.width;
-    const x = (ev.clientX - rect.left) * scale;
-    let i = Math.round((x - PADL) / pw * (n-1));
-    i = Math.max(0, Math.min(n-1, i));
+  function showAt(i, ev) {{
     const cx = mx(i);
-
     cp.style.display = 'block';
     cp.querySelector('line').setAttribute('x1', cx);
     cp.querySelector('line').setAttribute('x2', cx);
@@ -523,29 +522,72 @@ function drawDetail(r) {{
     cs[0].setAttribute('cx', cx); cs[0].setAttribute('cy', my(dif[i]));
     cs[1].setAttribute('cx', cx); cs[1].setAttribute('cy', my(dea[i]));
 
+    // 相对前一根的涨跌幅
+    const base = i > 0 ? cl[i-1] : prevC;
+    const pct = (base && base !== 0) ? (cl[i] / base - 1) * 100 : null;
+    const pctTxt = pct === null ? '—' : (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+    const pcCol = pct === null ? '#c9ced8' : (pct >= 0 ? '#ff9a9a' : '#5fd6a8');
+
+    // 成交额（万元 => 亿/万）
+    const wv = amtv[i];
+    const amtTxt = (wv === undefined || wv === null) ? '—'
+      : (wv >= 10000 ? (wv / 10000).toFixed(2) + ' 亿' : wv.toFixed(1) + ' 万');
+
     const tm = (tp[i]||'').replace(' ', ' · ');
     const hv = hist[i];
     const dir = cl[i] >= (op[i] === undefined ? cl[i] : op[i]) ? '涨' : '跌';
-    tip.innerHTML = tm + '　' + dir
+    tip.innerHTML = tm + '　' + dir + '　<span style="color:' + pcCol + ';font-weight:600">' + pctTxt + '</span>'
       + '<br>开 ' + (op[i]||0).toFixed(3) + '　高 ' + (hi[i]||0).toFixed(3)
       + '<br>低 ' + (lo[i]||0).toFixed(3) + '　收 ' + cl[i].toFixed(3)
+      + '<br>成交额 ' + amtTxt
       + '<br>DIF ' + dif[i].toFixed(3) + '　DEA ' + dea[i].toFixed(3)
       + '<br>柱 ' + (hv>=0?'+':'') + hv.toFixed(3);
     tip.classList.add('on');
+
+    const sRect = sP.getBoundingClientRect();
+    const sc = W / Math.max(sRect.width, 1);
     const box = cw.getBoundingClientRect();
-    let left = (cx/scale) + 12;
-    if (left > box.width - 150) left = (cx/scale) - 150;
+    let left = (cx/sc) + 14;
+    if (left > box.width - 170) left = (cx/sc) - 170;
     tip.style.left = Math.max(4, left) + 'px';
-    tip.style.top = (ev.clientY - box.top + 12) + 'px';
+    if (ev) tip.style.top = (ev.clientY - box.top + 14) + 'px';
+    else if (!tip.style.top) tip.style.top = '40px';
   }}
+
+  function idxFromEvent(ev) {{
+    const rect = (ev.currentTarget.ownerSVGElement || ev.currentTarget).getBoundingClientRect();
+    const scale = W / rect.width;
+    const x = (ev.clientX - rect.left) * scale;
+    let i = Math.round((x - PADL) / pw * (n-1));
+    return Math.max(0, Math.min(n-1, i));
+  }}
+
+  function move(ev) {{
+    if (LOCK !== null) return;
+    showAt(idxFromEvent(ev), ev);
+  }}
+
   function leave() {{
+    if (LOCK !== null) {{
+      const li = LOCK - s0;
+      if (li >= 0 && li < n) {{ showAt(li, null); return; }}
+    }}
     cp.style.display = 'none'; cm.style.display = 'none'; tip.classList.remove('on');
   }}
+
+  hitP.onclick = (ev) => {{
+    if (DRAGGED) return;
+    const i = idxFromEvent(ev);
+    if (LOCK === s0 + i) {{ LOCK = null; leave(); }}
+    else {{ LOCK = s0 + i; showAt(i, ev); }}
+  }};
   [hitP, hitM].forEach(h=>{{ h.onmousemove = move; h.onmouseleave = leave; }});
 
   // 拖动平移
   hitP.onmousedown = (ev) => {{
     DRAG = {{ x0: ev.clientX, start: VIEW.start, pw: pw, n: total, W: W }};
+    DRAGGED = false;
+    LOCK = null;
     ev.preventDefault();
     document.body.style.cursor = 'grabbing';
   }};
@@ -582,6 +624,7 @@ function select(sym, doScroll) {{
   const r = T.find(x=>x.symbol===sym); if (!r) return;
   const same = (selected === sym);
   selected = same ? null : sym;
+  LOCK = null;
   renderTable(); renderWatch();
   const d = $('#detail');
   if (!selected) {{ d.style.display='none'; return; }}
@@ -630,6 +673,7 @@ if (T.length) select(T[0].symbol, false);
 /* ---------- 图表拖动 / 缩放 ---------- */
 window.addEventListener('mousemove', (ev) => {{
   if (!DRAG) return;
+  if (Math.abs(ev.clientX - DRAG.x0) > 3) DRAGGED = true;
   const sP = document.getElementById('svg-p');
   if (!sP) return;
   const rect = sP.getBoundingClientRect();

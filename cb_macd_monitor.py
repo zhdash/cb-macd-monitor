@@ -235,6 +235,8 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min
             "spark_o": [round(x, 3) for x in op[-tail_n:]],
             "spark_h": [round(x, 3) for x in hi[-tail_n:]],
             "spark_l": [round(x, 3) for x in lo[-tail_n:]],
+            # 成交额按「万元」存，数值小一半字符，前端再换算
+            "spark_amt": [round(x * AMOUNT_UNIT / 1e4, 1) for x in amt[-tail_n:]],
             "spark_hist": [round(x, 4) for x in hist[-tail_n:]],
             "spark_dif": [round(x, 4) for x in dif[-tail_n:]],
             "spark_dea": [round(x, 4) for x in dea[-tail_n:]],
