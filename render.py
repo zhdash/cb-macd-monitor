@@ -22,6 +22,7 @@ def render_html(data: dict) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>可转债 MACD 监控 · {trade_date}</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 <style>
 :root{{
   --bg:#f5f6f8; --panel:#ffffff; --line:#e6e8ec; --line2:#eff1f4;
