@@ -2,7 +2,11 @@
 # -*- coding: utf-8 -*-
 """
 可转债 MACD 监控 —— 数据引擎
-数据源：本地通达信同步的 5 分钟 CSV（不使用任何网络行情源）
+
+数据来源：
+  1) 5 分钟 K 线 / MACD / 主力 —— 读本地 CSV（由 cb_5m_sync.py 同步）
+  2) 当日成交额 —— 优先用腾讯实时行情（准确），失败则回落到 CSV 累加值
+
 产出：data/latest.json + index.html（本地/线上共用）
 """
 from __future__ import annotations
@@ -11,7 +15,10 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
+import time
+import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -54,6 +61,47 @@ TZ_CN = timezone(timedelta(hours=8))
 #   茂莱转债 419,845,303.8 × 10 = 4,198,453,038 vs 实际 4,195,936,251（差 0.06%）
 AMOUNT_UNIT = 10
 
+# ---------- 腾讯实时行情（当日成交额）----------
+# qt.gtimg.cn 批量接口，字段 37 = 当日成交额（万元），实测与东财一致：
+#   茂莱转债 419594 万 = 41.96 亿（东财同日 41.96 亿）
+LIVE_URL = "https://qt.gtimg.cn/q={codes}"
+LIVE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+LIVE_TTL = 10          # 缓存秒数，避免页面 3 秒刷新时高频打接口
+LIVE_BATCH = 50
+_LIVE_CACHE = {"ts": 0.0, "data": {}}
+
+
+def fetch_live_amounts(symbols: list[str]) -> dict:
+    """返回 {symbol(如 sh118061): 当日成交额(元)}，失败返回上次缓存或空"""
+    now = time.time()
+    if _LIVE_CACHE["data"] and (now - _LIVE_CACHE["ts"]) < LIVE_TTL:
+        return _LIVE_CACHE["data"]
+
+    out = {}
+    # 强制直连：绕开系统代理（HTTP_PROXY），腾讯行情域名直连更快也更稳
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for i in range(0, len(symbols), LIVE_BATCH):
+        batch = symbols[i:i + LIVE_BATCH]
+        url = LIVE_URL.format(codes=",".join(batch))
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": LIVE_UA, "Referer": "https://gu.qq.com/"})
+            raw = opener.open(req, timeout=8).read().decode("gbk", "ignore")
+        except Exception:
+            return _LIVE_CACHE["data"] or {}
+        for m in re.finditer(r'v_(\w+)="([^"]*)"', raw):
+            f = m.group(2).split("~")
+            if len(f) > 37:
+                try:
+                    out[m.group(1)] = float(f[37]) * 1e4
+                except (ValueError, TypeError):
+                    pass
+
+    if out:
+        _LIVE_CACHE["ts"] = now
+        _LIVE_CACHE["data"] = out
+    return out
+
 
 # ---------- 数据读取 ----------
 def load_names(src: Path) -> dict:
@@ -90,26 +138,51 @@ def load_names(src: Path) -> dict:
     return names
 
 
-def read_csv(fp: Path):
-    """读 5m CSV -> (times[], opens[], highs[], lows[], closes[], amounts[])"""
+# EMA 是递推的，需要前置历史收敛。960 根 ≈ 20 个交易日：
+# 最长周期 34 的 28 倍，收敛已足够；再长只是白读白算。
+HIST_KEEP = 960
+
+
+def _tail_lines(fp: Path, want: int, chunk: int = 128 * 1024) -> list[str]:
+    """从文件末尾倒着读，只取最后 want 行，避免整文件 IO"""
+    with fp.open("rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        pos = size
+        buf = b""
+        while pos > 0 and buf.count(b"\n") <= want:
+            step = min(chunk, pos)
+            pos -= step
+            f.seek(pos)
+            buf = f.read(step) + buf
+    txt = buf.decode("utf-8-sig", "ignore")
+    lines = txt.splitlines()
+    return lines[-want:] if len(lines) > want else lines
+
+
+def read_csv(fp: Path, keep: int = HIST_KEEP):
+    """读 5m CSV -> (times[], opens[], highs[], lows[], closes[], amounts[])
+
+    只读文件末尾 keep 行。CSV 存了多年历史（单文件上万行、全库 328MB），
+    而监控只用最近几百根；全量解析实测占了整轮生成的 80% 时间。
+    """
     t, o, h, l, c, a = [], [], [], [], [], []
-    with fp.open("r", encoding="utf-8-sig", newline="") as f:
-        r = csv.reader(f)
-        header = next(r, None)
-        if not header:
-            return t, o, h, l, c, a
-        for row in r:
-            if len(row) < 6:
-                continue
-            try:
-                t.append(row[0].strip())
-                o.append(float(row[1]))
-                h.append(float(row[2]))
-                l.append(float(row[3]))
-                c.append(float(row[4]))
-                a.append(float(row[5]))
-            except (ValueError, IndexError):
-                continue
+    try:
+        lines = _tail_lines(fp, keep)
+    except Exception:
+        return t, o, h, l, c, a
+    for ln in lines:
+        p = ln.split(",")
+        if len(p) < 6:
+            continue
+        # 先全部解析成功再写入：否则中途字段失败会导致各数组长度不一致
+        try:
+            rec = (p[0].strip(), float(p[1]), float(p[2]),
+                   float(p[3]), float(p[4]), float(p[5]))
+        except (ValueError, IndexError):
+            continue          # 表头行、截断的半行都会走到这里
+        t.append(rec[0]); o.append(rec[1]); h.append(rec[2])
+        l.append(rec[3]); c.append(rec[4]); a.append(rec[5])
     return t, o, h, l, c, a
 
 
@@ -260,6 +333,16 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min
             "spark_close": [round(x, 3) for x in cl[-tail_n:]],
         })
 
+    # ---------- 当日成交额：优先腾讯实时行情（准确），失败回落 CSV 累加 ----------
+    live = fetch_live_amounts([r["symbol"] for r in rows])
+    live_hit = 0
+    if live:
+        for r in rows:
+            v = live.get(r["symbol"])
+            if v and v > 0:
+                r["amount"] = round(v, 2)
+                live_hit += 1
+
     rows.sort(key=lambda r: r["amount"], reverse=True)
     top = rows[:top_n]
 
@@ -270,11 +353,16 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min
     watch.sort(key=lambda r: (order.get(r["phase"], 9), -r["amount"]))
 
     now = datetime.now(TZ_CN)
+    if live_hit:
+        amt_src = f"腾讯实时行情（{live_hit}/{len(rows)} 只命中）"
+    else:
+        amt_src = "本地 CSV 累加（腾讯不可用）"
     return {
         "trade_date": latest_date,
         "generated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
         "generated_ts": int(now.timestamp()),
-        "source": "通达信本地 5 分钟数据（cb_5m）",
+        "source": "5 分钟 K 线来自本地 CSV；当日成交额来自" + amt_src,
+        "amount_source": amt_src,
         "params": {
             "fast": MACD_FAST, "slow": MACD_SLOW, "signal": MACD_SIGNAL,
             "top_n": top_n, "rule": "MACD柱(DIF-DEA)×2 < 0",

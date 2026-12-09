@@ -583,8 +583,8 @@ function drawDetail(r) {{
       + '<br>低 ' + (lo[i]||0).toFixed(3) + '　收 ' + cl[i].toFixed(3)
       + '<br>成交额 ' + amtTxt
       + '<br>DIF ' + dif[i].toFixed(3) + '　DEA ' + dea[i].toFixed(3)
-      + '<br>柱 ' + (hv>=0?'+':'') + hv.toFixed(3)
-      + '<br>主力 ' + ((zl[i]||0)>=0?'+':'') + (zl[i]||0).toFixed(3);
+      + '<br>柱 <span style="color:' + (hv>=0?'#ff9a9a':'#5fd6a8') + ';font-weight:600">' + (hv>=0?'+':'') + hv.toFixed(3) + '</span>'
+      + '<br>主力 <span style="color:' + ((zl[i]||0)>=0?'#ff9a9a':'#5fd6a8') + ';font-weight:600">' + ((zl[i]||0)>=0?'+':'') + (zl[i]||0).toFixed(3) + '</span>';
     tip.classList.add('on');
 
     const sRect = sP.getBoundingClientRect();
