@@ -495,7 +495,8 @@ function drawDetail(r) {{
 
 function select(sym) {{
   const r = T.find(x=>x.symbol===sym); if (!r) return;
-  selected = (selected === sym) ? null : sym;
+  const same = (selected === sym);
+  selected = same ? null : sym;
   renderTable(); renderWatch();
   const d = $('#detail');
   if (!selected) {{ d.style.display='none'; return; }}
@@ -539,7 +540,6 @@ window.addEventListener('resize', ()=>{{
 
 renderTable();
 renderWatch();
-if (T.length) select(T[0].symbol);
 </script>
 </body>
 </html>
