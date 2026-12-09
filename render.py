@@ -150,6 +150,7 @@ td.l{{text-align:left}}
 .chartwrap svg{{display:block;width:100%}}
 .chartwrap svg#svg-p{{cursor:grab}}
 .chartwrap svg#svg-p:active{{cursor:grabbing}}
+.chartwrap svg#svg-z{{cursor:crosshair}}
 .vrange{{padding:0 16px 10px;font-size:11px;color:var(--tx3);display:flex;gap:16px;align-items:center;flex-wrap:wrap}}
 .vrange b{{color:var(--tx2);font-family:var(--mono);font-weight:500}}
 .vrange .rst{{cursor:pointer;color:var(--accent);border-bottom:1px dashed currentColor}}
@@ -202,6 +203,7 @@ td.l{{text-align:left}}
   <div class="chartwrap" id="cw">
     <svg id="svg-p"></svg>
     <svg id="svg-m"></svg>
+    <svg id="svg-z"></svg>
     <div class="tip" id="tip"></div>
   </div>
   <div class="vrange">
@@ -384,7 +386,7 @@ function path(pts) {{
 function drawDetail(r) {{
   const cw = $('#cw');
   const W = Math.max(cw.clientWidth - 16, 320);
-  const HP = 172, HM = 132, GAP = 20, PADL = 52, PADR = 12, PADT = 10;
+  const HP = 172, HM = 132, HZ = 96, GAP = 20, PADL = 52, PADR = 12, PADT = 10;
 
   // ---------- 视窗切片（默认最近 2 天 = 96 根）----------
   const total = (r.spark_close || []).length;
@@ -502,12 +504,48 @@ function drawDetail(r) {{
   gm += `<rect x="${{PADL}}" y="0" width="${{pw}}" height="${{HM}}" fill="transparent" id="hit-m"/>`;
   sM.innerHTML = gm;
 
+  // ---------- 主力副图 ----------
+  const zl = (r.spark_zl || []).slice(s0, s1);
+  const sZ = $('#svg-z');
+  sZ.setAttribute('viewBox', `0 0 ${{W}} ${{HZ}}`);
+  sZ.setAttribute('height', HZ);
+
+  const zabs = Math.max(...zl.map(Math.abs), 1e-6) * 1.18;
+  const zy = v => (1 - (v + zabs) / (2 * zabs)) * (HZ - 18) + 9;
+  const z0 = zy(0);
+
+  let gz = '';
+  gz += `<line x1="0" y1="0.5" x2="${{W}}" y2="0.5" stroke="var(--line)" stroke-width="1"/>`;
+  gz += `<text x="${{W-PADR}}" y="14" text-anchor="end" font-size="9.5" fill="var(--tx3)" font-family="var(--mono)" letter-spacing=".5">主力 VAR4</text>`;
+
+  zl.forEach((v, i) => {{
+    const x = mx(i);
+    const yTop = v >= 0 ? zy(v) : z0;
+    const hh = Math.max(Math.abs(zy(v) - z0), 0.6);
+    gz += `<rect x="${{(x - bw*0.35).toFixed(1)}}" y="${{yTop.toFixed(1)}}" width="${{Math.max(bw*0.7,0.7).toFixed(1)}}" height="${{hh.toFixed(1)}}" fill="${{v>=0?'var(--up)':'var(--down)'}}" opacity=".45"/>`;
+  }});
+
+  gz += `<line x1="${{PADL}}" y1="${{z0.toFixed(1)}}" x2="${{W-PADR}}" y2="${{z0.toFixed(1)}}" stroke="var(--line)" stroke-width="1"/>`;
+  gz += `<path d="${{path(zl.map((v,i)=>[mx(i), zy(v)]))}}" fill="none" stroke="var(--up)" stroke-width="1.5" stroke-linejoin="round"/>`;
+
+  gz += `<text x="${{PADL-8}}" y="${{(zy(zabs*0.75)+3).toFixed(1)}}" text-anchor="end" font-size="9.5" fill="var(--tx3)" font-family="var(--mono)">${{(zabs*0.75).toFixed(1)}}</text>`;
+  gz += `<text x="${{PADL-8}}" y="${{(z0+3).toFixed(1)}}" text-anchor="end" font-size="9.5" fill="var(--tx3)" font-family="var(--mono)">0</text>`;
+  gz += `<text x="${{PADL-8}}" y="${{(zy(-zabs*0.75)+3).toFixed(1)}}" text-anchor="end" font-size="9.5" fill="var(--tx3)" font-family="var(--mono)">${{(-zabs*0.75).toFixed(1)}}</text>`;
+
+  gz += `<g id="cross-z" style="display:none">
+    <line y1="0" y2="${{HZ}}" stroke="#98a2b3" stroke-width="1" stroke-dasharray="3 3"/>
+  </g>`;
+  gz += `<rect x="${{PADL}}" y="0" width="${{pw}}" height="${{HZ}}" fill="transparent" id="hit-z"/>`;
+  sZ.innerHTML = gz;
+
   // ---------- 交互 ----------
   const tip = $('#tip');
   const hitP = sP.querySelector('#hit-p');
   const hitM = sM.querySelector('#hit-m');
   const cp = sP.querySelector('#cross-p');
   const cm = sM.querySelector('#cross-m');
+  const hitZ = sZ.querySelector('#hit-z');
+  const cz = sZ.querySelector('#cross-z');
 
   function showAt(i, ev) {{
     const cx = mx(i);
@@ -521,6 +559,10 @@ function drawDetail(r) {{
     const cs = cm.querySelectorAll('circle');
     cs[0].setAttribute('cx', cx); cs[0].setAttribute('cy', my(dif[i]));
     cs[1].setAttribute('cx', cx); cs[1].setAttribute('cy', my(dea[i]));
+
+    cz.style.display = 'block';
+    cz.querySelector('line').setAttribute('x1', cx);
+    cz.querySelector('line').setAttribute('x2', cx);
 
     // 相对前一根的涨跌幅
     const base = i > 0 ? cl[i-1] : prevC;
@@ -541,7 +583,8 @@ function drawDetail(r) {{
       + '<br>低 ' + (lo[i]||0).toFixed(3) + '　收 ' + cl[i].toFixed(3)
       + '<br>成交额 ' + amtTxt
       + '<br>DIF ' + dif[i].toFixed(3) + '　DEA ' + dea[i].toFixed(3)
-      + '<br>柱 ' + (hv>=0?'+':'') + hv.toFixed(3);
+      + '<br>柱 ' + (hv>=0?'+':'') + hv.toFixed(3)
+      + '<br>主力 ' + ((zl[i]||0)>=0?'+':'') + (zl[i]||0).toFixed(3);
     tip.classList.add('on');
 
     const sRect = sP.getBoundingClientRect();
@@ -572,7 +615,7 @@ function drawDetail(r) {{
       const li = LOCK - s0;
       if (li >= 0 && li < n) {{ showAt(li, null); return; }}
     }}
-    cp.style.display = 'none'; cm.style.display = 'none'; tip.classList.remove('on');
+    cp.style.display = 'none'; cm.style.display = 'none'; cz.style.display = 'none'; tip.classList.remove('on');
   }}
 
   hitP.onclick = (ev) => {{
@@ -581,7 +624,7 @@ function drawDetail(r) {{
     if (LOCK === s0 + i) {{ LOCK = null; leave(); }}
     else {{ LOCK = s0 + i; showAt(i, ev); }}
   }};
-  [hitP, hitM].forEach(h=>{{ h.onmousemove = move; h.onmouseleave = leave; }});
+  [hitP, hitM, hitZ].forEach(h=>{{ h.onmousemove = move; h.onmouseleave = leave; }});
 
   // 拖动平移
   hitP.onmousedown = (ev) => {{

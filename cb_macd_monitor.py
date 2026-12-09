@@ -139,6 +139,21 @@ def macd_series(closes, fast=MACD_FAST, slow=MACD_SLOW, sig=MACD_SIGNAL):
     return dif, dea, hist
 
 
+def zhuli_series(highs, lows, closes):
+    """通达信「主力」副图指标：
+        VAR1:=(CLOSE*2+HIGH+LOW)/4*10;
+        VAR2:=EMA(VAR1,13)-EMA(VAR1,34);
+        VAR3:=EMA(VAR2,5);
+        VAR4:=2*(VAR2-VAR3)*5.5;
+    """
+    var1 = [(c * 2.0 + h + l) / 4.0 * 10.0 for h, l, c in zip(highs, lows, closes)]
+    e13 = ema_series(var1, 13)
+    e34 = ema_series(var1, 34)
+    var2 = [a - b for a, b in zip(e13, e34)]
+    var3 = ema_series(var2, 5)
+    return [2.0 * (a - b) * 5.5 for a, b in zip(var2, var3)]
+
+
 # ---------- 主流程 ----------
 def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min_bars: int = 40):
     names = load_names(name_src)
@@ -187,6 +202,7 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min
         chg = (close / prev_close - 1.0) * 100.0 if prev_close else None
 
         dif, dea, hist = macd_series(cl)
+        zl = zhuli_series(hi, lo, cl)
         dif_n, dea_n, h_n = dif[-1], dea[-1], hist[-1]
         h_prev = hist[-2] if len(hist) >= 2 else None
         dif_prev = dif[-2] if len(dif) >= 2 else None
@@ -240,6 +256,7 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min
             "spark_hist": [round(x, 4) for x in hist[-tail_n:]],
             "spark_dif": [round(x, 4) for x in dif[-tail_n:]],
             "spark_dea": [round(x, 4) for x in dea[-tail_n:]],
+            "spark_zl": [round(x, 3) for x in zl[-tail_n:]],
             "spark_close": [round(x, 3) for x in cl[-tail_n:]],
         })
 
