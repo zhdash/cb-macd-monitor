@@ -49,7 +49,10 @@ TZ_CN = timezone(timedelta(hours=8))
 
 # ---------- 数据读取 ----------
 def load_names(src: Path) -> dict:
-    """返回 {code(6位): name}"""
+    """返回 {code(6位): name}。兼容两种格式：
+       - 扁平映射 {"118061": "茂莱转债", ...}
+       - 对象列表 [{"SECURITY_CODE":..., "SECURITY_NAME_ABBR":...}, ...]
+    """
     names = {}
     if not src.exists():
         return names
@@ -57,11 +60,19 @@ def load_names(src: Path) -> dict:
         data = json.loads(src.read_text(encoding="utf-8"))
     except Exception:
         return names
+
     if isinstance(data, dict):
-        items = data.values()
-    else:
-        items = data
-    for it in items:
+        for k, v in data.items():
+            if isinstance(v, str):
+                names[str(k).strip()] = v.strip()
+            elif isinstance(v, dict):
+                code = str(v.get("SECURITY_CODE") or v.get("code") or k).strip()
+                name = v.get("SECURITY_NAME_ABBR") or v.get("name") or ""
+                if code and name:
+                    names[code] = name
+        return names
+
+    for it in data:
         if not isinstance(it, dict):
             continue
         code = str(it.get("SECURITY_CODE") or it.get("code") or "").strip()

@@ -102,7 +102,7 @@ tbody tr.sel{{background:var(--accent-soft)}}
 tbody tr.sel td{{border-bottom-color:#dbe6ff}}
 td.l{{text-align:left}}
 .rk{{color:var(--tx3);font-size:11px;font-variant-numeric:tabular-nums;width:30px}}
-.nm{{font-weight:600}}
+.nm{{font-weight:600;font-size:13px;letter-spacing:.1px}}
 .cd{{font-family:var(--mono);font-size:11px;color:var(--tx3);margin-left:5px;letter-spacing:-.2px}}
 .up{{color:var(--up)}} .down{{color:var(--down)}} .flat{{color:var(--flat)}}
 .mono{{font-family:var(--mono);font-size:11.5px}}
@@ -306,7 +306,7 @@ function renderWatch() {{
       <div class="no">${{i+1}}</div>
       <div>
         <div class="t1">${{r.name||'—'}} ${{badge}}</div>
-        <div class="t2">${{r.code}} · 成交 ${{(r.amount/1e8).toFixed(2)}}亿${{r.chg!==null?' · '+sgn(r.chg)+'%':''}}</div>
+        <div class="t2">成交 ${{(r.amount/1e8).toFixed(2)}}亿${{r.chg!==null?' · '+sgn(r.chg)+'%':''}}</div>
       </div>
       <div class="h">${{p}}${{fmt(r.hist,3)}}<small>柱 ${{r.neg_streak}}根</small></div>
       <div>${{spark(r.spark_hist.slice(-24))}}</div>
@@ -333,7 +333,7 @@ function renderTable() {{
     else {{ badge='持续正'; bcls='pos'; }}
     return `<tr data-sym="${{r.symbol}}" class="${{selected===r.symbol?'sel':''}}">
       <td class="l rk">${{i+1}}</td>
-      <td class="l"><span class="nm">${{r.name||'—'}}</span><span class="cd">${{r.code}}</span></td>
+      <td class="l"><span class="nm">${{r.name||'—'}}</span></td>
       <td class="mono">${{(r.amount/1e8).toFixed(2)}}<span style="color:var(--tx3);font-size:10px">亿</span></td>
       <td class="l ${{cls(r.chg)}}" style="font-weight:600">${{r.chg===null?'—':sgn(r.chg)+'%'}}</td>
       <td class="mono">${{fmt(r.close,3)}}</td>
@@ -502,7 +502,7 @@ function select(sym) {{
   if (!selected) {{ d.style.display='none'; return; }}
   d.style.display = 'block';
   $('#d-name').textContent = r.name || '—';
-  $('#d-code').textContent = r.code + ' · ' + r.symbol.toUpperCase();
+  $('#d-code').textContent = '5 分钟 · MACD(12,26,9)';
   $('#d-price').textContent = fmt(r.close,3);
   $('#d-price').className = 'dp ' + cls(r.chg);
   $('#d-chg').innerHTML = r.chg===null ? '' :
