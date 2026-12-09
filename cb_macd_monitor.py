@@ -232,6 +232,9 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 120, min
             "last_time": times[-1],
             # 迷你图数据（最近 tail_n 根）
             "spark_time": times[-tail_n:],
+            "spark_o": [round(x, 3) for x in op[-tail_n:]],
+            "spark_h": [round(x, 3) for x in hi[-tail_n:]],
+            "spark_l": [round(x, 3) for x in lo[-tail_n:]],
             "spark_hist": [round(x, 4) for x in hist[-tail_n:]],
             "spark_dif": [round(x, 4) for x in dif[-tail_n:]],
             "spark_dea": [round(x, 4) for x in dea[-tail_n:]],

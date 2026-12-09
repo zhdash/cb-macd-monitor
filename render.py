@@ -69,9 +69,10 @@ h1 span{{color:var(--tx3);font-weight:400;font-size:13px;margin-left:8px}}
 .legend{{display:flex;gap:14px;font-size:11px;color:var(--tx3);align-items:center}}
 .legend i{{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:middle}}
 
-/* ---------- grid ---------- */
-.grid{{display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:14px;align-items:start}}
-@media(max-width:1180px){{.grid{{grid-template-columns:minmax(0,1fr)}}}}
+/* ---------- 布局：第一行表格通栏，第二行自选框 + 图 ---------- */
+.stack{{display:flex;flex-direction:column;gap:14px}}
+.row2{{display:grid;grid-template-columns:354px minmax(0,1fr);gap:14px;align-items:start}}
+@media(max-width:1180px){{.row2{{grid-template-columns:minmax(0,1fr)}}}}
 
 .card{{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}}
 .card-h{{
@@ -186,7 +187,7 @@ td.l{{text-align:left}}
   </div>
 </div>
 
-<div class="grid">
+<div class="stack">
   <div class="card">
     <div class="card-h">
       <h2>当日成交额前 20</h2>
@@ -212,6 +213,7 @@ td.l{{text-align:left}}
     </table>
   </div>
 
+  <div class="row2">
   <div class="card">
     <div class="card-h">
       <h2>自选框</h2>
@@ -220,7 +222,6 @@ td.l{{text-align:left}}
     </div>
     <div id="wlist"></div>
   </div>
-</div>
 
 <div class="card detail" id="detail" style="display:none">
   <div class="dhead">
@@ -245,7 +246,8 @@ td.l{{text-align:left}}
     单根负柱/正柱仅为技术状态提示，不构成买卖建议。
   </div>
 </div>
-
+  </div>
+</div>
 </div>
 
 <script>
@@ -357,44 +359,48 @@ function drawDetail(r) {{
   const W = Math.max(cw.clientWidth - 16, 320);
   const HP = 172, HM = 132, GAP = 20, PADL = 52, PADR = 12, PADT = 10;
 
-  // ---------- 价格图 ----------
+  // ---------- 5 分钟 K 线 ----------
+  const op = r.spark_o || [], hi = r.spark_h || [], lo = r.spark_l || [];
   const cl = r.spark_close, tp = r.spark_time;
   const n = cl.length;
   const pw = W - PADL - PADR;
-  const pmin = Math.min(...cl), pmax = Math.max(...cl);
+  const pmin = Math.min(...lo, ...cl), pmax = Math.max(...hi, ...cl);
   const prange = (pmax - pmin) || 1;
   const px = i => PADL + (n<=1?0:(i/(n-1))*pw);
   const py = v => PADT + (1-(v-pmin)/prange) * (HP-PADT-8);
+  const bw = pw / Math.max(n,1);
+  const bodyW = Math.max(Math.min(bw*0.68, 6), 0.9);
 
   const sP = $('#svg-p');
   sP.setAttribute('viewBox', `0 0 ${{W}} ${{HP}}`);
   sP.setAttribute('height', HP);
 
-  const lastUp = cl[n-1] >= cl[0];
-  const stroke = lastUp ? 'var(--up)' : 'var(--down)';
-  let g = `<defs><linearGradient id="gp" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="${{lastUp?'#e03131':'#0ca678'}}" stop-opacity=".16"/>
-    <stop offset="100%" stop-color="${{lastUp?'#e03131':'#0ca678'}}" stop-opacity="0"/></linearGradient></defs>`;
-
-  // 网格 + y 轴
+  let g = '';
   for (let k=0;k<=3;k++){{
     const v = pmin + prange*(3-k)/3;
     const y = py(v);
     g += `<line x1="${{PADL}}" y1="${{y.toFixed(1)}}" x2="${{W-PADR}}" y2="${{y.toFixed(1)}}" stroke="var(--line2)" stroke-width="1"/>`;
     g += `<text x="${{PADL-8}}" y="${{(y+3.5).toFixed(1)}}" text-anchor="end" font-size="10" fill="var(--tx3)" font-family="var(--mono)">${{v.toFixed(2)}}</text>`;
   }}
-  // 面积 + 线
-  const pts = cl.map((v,i)=>[px(i),py(v)]);
-  g += `<path d="${{path(pts)}} L ${{px(n-1).toFixed(1)}} ${{HP}} L ${{PADL}} ${{HP}} Z" fill="url(#gp)"/>`;
-  g += `<path d="${{path(pts)}}" fill="none" stroke="${{stroke}}" stroke-width="1.6" stroke-linejoin="round"/>`;
-  // 最后一点
-  const lx = px(n-1), ly = py(cl[n-1]);
-  g += `<circle cx="${{lx.toFixed(1)}}" cy="${{ly.toFixed(1)}}" r="3" fill="${{stroke}}"/>`;
-  g += `<text x="${{(lx-6).toFixed(1)}}" y="${{(ly-7).toFixed(1)}}" text-anchor="end" font-size="10.5" fill="${{stroke}}" font-family="var(--mono)" font-weight="600">${{cl[n-1].toFixed(3)}}</text>`;
-  // 十字线层
+
+  for (let i=0;i<n;i++){{
+    const up = cl[i] >= op[i];
+    const col = up ? 'var(--up)' : 'var(--down)';
+    const x = px(i);
+    const yH = py(hi[i]), yL = py(lo[i]);
+    const yO = py(op[i]), yC = py(cl[i]);
+    const top = Math.min(yO, yC), bot = Math.max(yO, yC);
+    g += `<line x1="${{x.toFixed(1)}}" y1="${{yH.toFixed(1)}}" x2="${{x.toFixed(1)}}" y2="${{yL.toFixed(1)}}" stroke="${{col}}" stroke-width="1"/>`;
+    g += `<rect x="${{(x-bodyW/2).toFixed(1)}}" y="${{top.toFixed(1)}}" width="${{bodyW.toFixed(1)}}" height="${{Math.max(bot-top,0.9).toFixed(1)}}" fill="${{col}}"/>`;
+  }}
+
+  const lastC = cl[n-1];
+  const lastY = py(lastC);
+  g += `<line x1="${{PADL}}" y1="${{lastY.toFixed(1)}}" x2="${{W-PADR}}" y2="${{lastY.toFixed(1)}}" stroke="var(--tx3)" stroke-width="1" stroke-dasharray="2 3" opacity=".45"/>`;
+  g += `<text x="${{W-PADR}}" y="${{(lastY-5).toFixed(1)}}" text-anchor="end" font-size="10.5" fill="var(--tx2)" font-family="var(--mono)" font-weight="600">${{lastC.toFixed(3)}}</text>`;
+
   g += `<g id="cross-p" style="display:none">
     <line y1="${{PADT}}" y2="${{HP}}" stroke="#98a2b3" stroke-width="1" stroke-dasharray="3 3"/>
-    <circle r="3.2" fill="none" stroke="${{stroke}}" stroke-width="1.6"/>
   </g>`;
   g += `<rect x="${{PADL}}" y="${{PADT}}" width="${{pw}}" height="${{HP-PADT}}" fill="transparent" id="hit-p"/>`;
   sP.innerHTML = g;
@@ -415,8 +421,10 @@ function drawDetail(r) {{
   const zeroY = my(0);
 
   let gm = '';
+  // 与上方 K 线图的分隔
+  gm += `<line x1="0" y1="0.5" x2="${{W}}" y2="0.5" stroke="var(--line)" stroke-width="1"/>`;
+  gm += `<text x="${{W-PADR}}" y="14" text-anchor="end" font-size="9.5" fill="var(--tx3)" font-family="var(--mono)" letter-spacing=".5">MACD(12,26,9)</text>`;
   // 柱
-  const bw = pw / Math.max(n,1);
   hist.forEach((v,i)=>{{
     const y = v>=0 ? my(v) : zeroY;
     const h = Math.max(Math.abs(my(v)-zeroY), 0.6);
@@ -465,8 +473,6 @@ function drawDetail(r) {{
     cp.style.display = 'block';
     cp.querySelector('line').setAttribute('x1', cx);
     cp.querySelector('line').setAttribute('x2', cx);
-    const c1 = cp.querySelector('circle');
-    c1.setAttribute('cx', cx); c1.setAttribute('cy', py(cl[i]));
 
     cm.style.display = 'block';
     cm.querySelector('line').setAttribute('x1', cx);
@@ -477,7 +483,10 @@ function drawDetail(r) {{
 
     const tm = (tp[i]||'').replace(' ', ' · ');
     const hv = hist[i];
-    tip.innerHTML = tm + '<br>价格 ' + cl[i].toFixed(3)
+    const dir = cl[i] >= (op[i] === undefined ? cl[i] : op[i]) ? '涨' : '跌';
+    tip.innerHTML = tm + '　' + dir
+      + '<br>开 ' + (op[i]||0).toFixed(3) + '　高 ' + (hi[i]||0).toFixed(3)
+      + '<br>低 ' + (lo[i]||0).toFixed(3) + '　收 ' + cl[i].toFixed(3)
       + '<br>DIF ' + dif[i].toFixed(3) + '　DEA ' + dea[i].toFixed(3)
       + '<br>柱 ' + (hv>=0?'+':'') + hv.toFixed(3);
     tip.classList.add('on');
@@ -493,7 +502,7 @@ function drawDetail(r) {{
   [hitP, hitM].forEach(h=>{{ h.onmousemove = move; h.onmouseleave = leave; }});
 }}
 
-function select(sym) {{
+function select(sym, doScroll) {{
   const r = T.find(x=>x.symbol===sym); if (!r) return;
   const same = (selected === sym);
   selected = same ? null : sym;
@@ -515,7 +524,7 @@ function select(sym) {{
   $('#d-hist').className = cls(r.hist);
   $('#d-streak').textContent = r.neg_streak + ' 根';
   drawDetail(r);
-  setTimeout(()=>d.scrollIntoView({{behavior:'smooth', block:'nearest'}}), 40);
+  if (doScroll !== false) setTimeout(()=>d.scrollIntoView({{behavior:'smooth', block:'nearest'}}), 40);
 }}
 
 /* ---------- 事件 ---------- */
@@ -540,6 +549,7 @@ window.addEventListener('resize', ()=>{{
 
 renderTable();
 renderWatch();
+if (T.length) select(T[0].symbol, false);
 </script>
 </body>
 </html>
