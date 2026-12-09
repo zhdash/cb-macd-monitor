@@ -261,34 +261,12 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 120, min
     }
 
 
-CLOUD_KEYS = ["symbol", "code", "name", "amount", "close", "chg", "dif", "dea",
-              "hist", "phase", "neg_streak", "dif_rising", "last_time"]
-
-
-def export_cloud_payload(data: dict, path: Path) -> dict:
-    """生成用于云端表 cb_snapshots.payload 的紧凑结构（约 3KB）"""
-    rows = [[r.get(k) for k in CLOUD_KEYS] for r in data["top"]]
-    compact = {
-        "v": 1,
-        "d": data["trade_date"],
-        "g": data["generated_at"],
-        "k": CLOUD_KEYS,
-        "s": data["stats"],
-        "r": rows,
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
-                    encoding="utf-8")
-    return compact
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv-dir", default=str(DEFAULT_CSV_DIR))
     ap.add_argument("--name-src", default=str(DEFAULT_NAME_SRC))
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--out", default=str(HERE / "data" / "latest.json"))
-    ap.add_argument("--cloud-out", default=str(HERE / "data" / "cloud_payload.json"))
     ap.add_argument("--html", default=str(HERE / "index.html"))
     args = ap.parse_args()
 
@@ -298,12 +276,9 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    cp = export_cloud_payload(data, Path(args.cloud_out))
-
     print(f"[OK] {data['trade_date']} | 全库 {data['stats']['universe']} 只 | "
           f"成交额前{args.top} | 其中 MACD 柱为负 {data['stats']['watch_count']} 只")
     print(f"[OK] 数据 -> {out}")
-    print(f"[OK] 云端载荷 -> {args.cloud_out} ({len(json.dumps(cp, ensure_ascii=False).encode('utf-8'))} 字节)")
 
     if args.html:
         from render import render_html

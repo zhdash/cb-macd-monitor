@@ -162,7 +162,6 @@ td.l{{text-align:left}}
     <div class="stat"><i>成交额前</i><b id="s-top">{st.get('top_n', 0)}</b></div>
     <div class="stat lo"><i>MACD 为负</i><b id="s-neg">{st.get('watch_count', 0)}</b></div>
     <div class="stat"><i>生成于</i><b style="font-size:12px;font-weight:500;color:var(--tx2)" id="s-gen">{gen}</b></div>
-    <div class="stat"><i>数据源</i><b style="font-size:12px;font-weight:600" id="s-src">内嵌快照</b></div>
   </div>
 </header>
 
@@ -249,7 +248,6 @@ td.l{{text-align:left}}
 
 </div>
 
-<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <script>
 const DATA = {payload};
 let T = DATA.top || [];
@@ -542,91 +540,6 @@ window.addEventListener('resize', ()=>{{
 
 renderTable();
 renderWatch();
-bootCloud();
-
-/* ---------- 云服务：读取最新快照 ---------- */
-const PUBLIC_CONFIG = {{
-  endpoint: "https://cb-macd-monitor.app.workbuddy.host",
-  oauthRelayBaseUrl: "https://www.workbuddy.cn/v2/as/genie-baas/oauth",
-  publishableKey: "wbpk_oDC8SLOYk6VdSgwD8Ca8im_k3ySjb0wipFRmLJtA2xXQCxIQsOx9OxM"
-}};
-
-function setSrc(label, ok) {{
-  const el = document.getElementById('s-src');
-  if (!el) return;
-  el.textContent = label;
-  el.style.color = ok ? 'var(--down)' : 'var(--tx2)';
-}}
-
-function applyCloud(p) {{
-  if (!p || !Array.isArray(p.r) || !p.r.length) return false;
-  const keys = p.k || [];
-  const old = {{}};
-  (DATA.top || []).forEach(r => {{ old[r.symbol] = r; }});
-
-  T = p.r.map(row => {{
-    const o = {{}};
-    keys.forEach((k, i) => {{ o[k] = row[i]; }});
-    const base = old[o.symbol] || {{}};
-    o.hist_neg = o.hist < 0;
-    o.dif_neg = o.dif < 0;
-    o.both_neg = o.hist_neg && o.dif_neg;
-    o.phase = o.phase || '';
-    o.spark_hist = base.spark_hist || [];
-    o.spark_dif = base.spark_dif || [];
-    o.spark_dea = base.spark_dea || [];
-    o.spark_close = base.spark_close || [];
-    o.spark_time = base.spark_time || [];
-    return o;
-  }});
-
-  if (p.d) {{
-    const dEl = document.getElementById('s-date');
-    if (dEl) dEl.textContent = p.d;
-  }}
-  if (p.g) {{
-    const gEl = document.getElementById('s-gen');
-    if (gEl) gEl.textContent = p.g;
-  }}
-  selected = null;
-  const det = document.getElementById('detail');
-  if (det) det.style.display = 'none';
-  renderTable();
-  renderWatch();
-  return true;
-}}
-
-async function syncFromCloud() {{
-  try {{
-    if (typeof WorkBuddyCloud === 'undefined') {{ setSrc('内嵌快照', false); return; }}
-    const c = WorkBuddyCloud.createWorkBuddyCloud({{
-      endpoint: PUBLIC_CONFIG.endpoint,
-      oauthRelayBaseUrl: PUBLIC_CONFIG.oauthRelayBaseUrl,
-      publishableKey: PUBLIC_CONFIG.publishableKey
-    }});
-    const res = await c.database
-      .from('cb_snapshots')
-      .select('trade_date,payload')
-      .order('trade_date', {{ ascending: false }})
-      .limit(1)
-      .maybeSingle();
-    if (res.error) {{ setSrc('云端不可用', false); return; }}
-    if (!res.data || !res.data.payload) {{ setSrc('云端无数据', false); return; }}
-    if (applyCloud(res.data.payload)) setSrc('云端 · ' + (res.data.payload.d || ''), true);
-  }} catch (e) {{
-    setSrc('云端不可用', false);
-  }}
-}}
-
-function bootCloud() {{
-  if (typeof WorkBuddyCloud === 'undefined') {{
-    bootCloud.n = (bootCloud.n || 0) + 1;
-    if (bootCloud.n < 20) {{ setTimeout(bootCloud, 300); return; }}
-    setSrc('内嵌快照', false);
-    return;
-  }}
-  syncFromCloud();
-}}
 </script>
 </body>
 </html>
