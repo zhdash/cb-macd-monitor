@@ -316,18 +316,23 @@ function spark(hist) {{
 }}
 
 /* ---------- 自选框 ---------- */
+// 额外门槛：主力(VAR4) 已转负，且负得够深（严格小于 -90）才入选
+const ZL_MAX = -90;
+
 function negatives() {{
   const f = RULES[rule];
-  return T.filter(f).sort((a,b)=> b.amount - a.amount);
+  return T.filter(r => f(r) && r.zl != null && r.zl < ZL_MAX)
+          .sort((a,b)=> b.amount - a.amount);
 }}
 
 function renderWatch() {{
   const list = negatives();
-  $('#wtag').textContent = RLBL[rule];
+  $('#wtag').textContent = RLBL[rule] + ' · 主力 < ' + ZL_MAX;
   $('#wcount').textContent = list.length + ' / ' + T.length + ' 只';
-  $('#s-neg').textContent = list.length;
+  // 顶部统计只反映口径本身，不受主力门槛影响
+  $('#s-neg').textContent = T.filter(RULES[rule]).length;
   const box = $('#wlist');
-  if (!list.length) {{ box.innerHTML = '<div class="empty">当前口径下没有标的</div>'; return; }}
+  if (!list.length) {{ box.innerHTML = '<div class="empty">成交额前 20 中没有满足条件的标的<br><span style="font-size:11px;color:var(--tx3)">需要 ' + RLBL[rule] + ' 且 主力 < ' + ZL_MAX + '</span></div>'; return; }}
   box.innerHTML = list.map((r,i)=>{{
     const p = r.hist >= 0 ? '+' : '';
     const badge = r.phase === '刚刚转负' ? '<span class="bdg new">新翻负</span>'
@@ -337,7 +342,7 @@ function renderWatch() {{
       <div class="no">${{i+1}}</div>
       <div>
         <div class="t1">${{r.name||'—'}} ${{badge}}</div>
-        <div class="t2">成交 ${{(r.amount/1e8).toFixed(2)}}亿${{r.chg!==null?' · '+sgn(r.chg)+'%':''}}</div>
+        <div class="t2">成交 ${{(r.amount/1e8).toFixed(2)}}亿${{r.chg!==null?' · '+sgn(r.chg)+'%':''}} · <span style="color:${{(r.zl||0)<0?'var(--down)':'var(--up)'}};font-weight:600">主力 ${{r.zl!=null?r.zl.toFixed(1):'—'}}</span></div>
       </div>
       <div class="h">${{p}}${{fmt(r.hist,3)}}<small>柱 ${{r.neg_streak}}根</small></div>
       <div>${{spark(r.spark_hist.slice(-24))}}</div>

@@ -305,6 +305,7 @@ def build(csv_dir: Path, name_src: Path, top_n: int = 20, tail_n: int = 480, min
             "name": names.get(code6, ""),
             "amount": round(day_amt, 2),
             "close": round(close, 3),
+            "zl": round(zl[-1], 3),                  # 主力 VAR4 当前值（自选框门槛用到）
             "chg": None if chg is None else round(chg, 2),
             "dif": round(dif_n, 4),
             "dea": round(dea_n, 4),
