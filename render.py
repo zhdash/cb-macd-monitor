@@ -316,34 +316,40 @@ function spark(hist) {{
 }}
 
 /* ---------- 自选框 ---------- */
-// 两条独立入选通道，满足其一即入选（OR，不是 AND）：
-//   ① 口径条件（默认 MACD 柱 < 0）  ② 主力 VAR4 < -90（急跌深坑）
+// 两个条件必须同时满足（AND）：
+//   ① 口径条件（默认 MACD 柱 < 0）  ② 主力 VAR4 < -90（转负且跌得够深）
+// 另外仍限定在成交额前 20 内（T 本身只有 20 只）
 const ZL_MAX = -90;
 
 function negatives() {{
   const f = RULES[rule];
-  return T.filter(r => f(r) || (r.zl != null && r.zl < ZL_MAX))
+  return T.filter(r => f(r) && r.zl != null && r.zl < ZL_MAX)
           .sort((a,b)=> b.amount - a.amount);
 }}
 
 function renderWatch() {{
   const list = negatives();
-  $('#wtag').textContent = '前20内 · ' + RLBL[rule] + ' 或 主力 < ' + ZL_MAX;
+  $('#wtag').textContent = '前20内 · ' + RLBL[rule] + ' 且 主力 < ' + ZL_MAX;
   $('#wcount').textContent = list.length + ' / ' + T.length + ' 只';
-  // 顶部统计只反映口径本身，不受主力通道影响
+  // 顶部统计只反映口径本身
   $('#s-neg').textContent = T.filter(RULES[rule]).length;
   const box = $('#wlist');
-  if (!list.length) {{ box.innerHTML = '<div class="empty">成交额前 20 中没有满足条件的标的<br><span style="font-size:11px;color:var(--tx3)">需满足 ' + RLBL[rule] + ' 或 主力 < ' + ZL_MAX + '</span></div>'; return; }}
+  if (!list.length) {{
+    const neg = T.filter(RULES[rule]);
+    const deepest = neg.length ? Math.min.apply(null, neg.map(r => r.zl == null ? 0 : r.zl)) : null;
+    const extra = (deepest !== null) ? '（这些标的主力最深仅 ' + deepest.toFixed(1) + '）' : '';
+    box.innerHTML = '<div class="empty">成交额前 20 中没有同时满足条件的标的<br><span style="font-size:11px;color:var(--tx3)">需 ' + RLBL[rule] + ' 且 主力 < ' + ZL_MAX + extra + '</span></div>';
+    return;
+  }}
   box.innerHTML = list.map((r,i)=>{{
     const p = r.hist >= 0 ? '+' : '';
     const badge = r.phase === '刚刚转负' ? '<span class="bdg new">新翻负</span>'
                 : r.phase === '持续为负' ? '<span class="bdg neg">持续负</span>'
                 : '<span class="bdg pos">' + r.phase + '</span>';
-    const zlBadge = (r.zl != null && r.zl < ZL_MAX) ? '<span class="bdg new">主力深负</span>' : '';
     return `<div class="wrow${{selected===r.symbol?' sel':''}}" data-sym="${{r.symbol}}">
       <div class="no">${{i+1}}</div>
       <div>
-        <div class="t1">${{r.name||'—'}} ${{badge}}${{zlBadge}}</div>
+        <div class="t1">${{r.name||'—'}} ${{badge}}</div>
         <div class="t2">成交 ${{(r.amount/1e8).toFixed(2)}}亿${{r.chg!==null?' · '+sgn(r.chg)+'%':''}} · <span style="color:${{(r.zl||0)<0?'var(--down)':'var(--up)'}};font-weight:600">主力 ${{r.zl!=null?r.zl.toFixed(1):'—'}}</span></div>
       </div>
       <div class="h">${{p}}${{fmt(r.hist,3)}}<small>柱 ${{r.neg_streak}}根</small></div>
