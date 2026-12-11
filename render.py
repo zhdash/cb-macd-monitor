@@ -328,7 +328,7 @@ function negatives() {{
 
 function renderWatch() {{
   const list = negatives();
-  $('#wtag').textContent = RLBL[rule] + ' 或 主力 < ' + ZL_MAX;
+  $('#wtag').textContent = '前20内 · ' + RLBL[rule] + ' 或 主力 < ' + ZL_MAX;
   $('#wcount').textContent = list.length + ' / ' + T.length + ' 只';
   // 顶部统计只反映口径本身，不受主力通道影响
   $('#s-neg').textContent = T.filter(RULES[rule]).length;
